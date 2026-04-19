@@ -1,0 +1,194 @@
+import tkinter as tk
+from tkinter import messagebox
+import mysql.connector
+import random
+import datetime
+
+conn = mysql.connector.connect(
+    host="localhost",
+    user="root",
+    password="12345",
+    database="bank_system"
+)
+
+cursor = conn.cursor()
+
+
+def generate_account_no():
+    while True:
+        acc_no = random.randint(10000, 99999)
+        cursor.execute("SELECT * FROM users WHERE account_no=%s", (acc_no,))
+        if not cursor.fetchone():
+            return acc_no
+
+def register():
+    name = entry_name.get().strip()
+    password = entry_pass.get().strip()
+
+    if name == "" or password == "":
+        messagebox.showerror("Error", "All fields required")
+        return
+
+    acc_no = generate_account_no()
+
+    cursor.execute("INSERT INTO users VALUES (%s, %s, %s, %s)",
+                   (acc_no, name, password, 0))
+    conn.commit()
+
+    messagebox.showinfo("Success", f"Account Created!\nAccount No: {acc_no}")
+
+def login():
+    global current_user
+    try:
+        acc_no = int(entry_login_acc.get().strip())   # 🔥 FIX
+    except:
+        messagebox.showerror("Error", "Enter valid Account Number")
+        return
+
+    password = entry_login_pass.get().strip()
+
+    cursor.execute("SELECT * FROM users WHERE account_no=%s AND password=%s",
+                   (acc_no, password))
+    user = cursor.fetchone()
+
+    if user:
+        current_user = user[0]
+        messagebox.showinfo("Success", "Login Successful")
+        open_dashboard()
+    else:
+        messagebox.showerror("Error", "Invalid Credentials")
+
+def open_dashboard():
+    dashboard = tk.Toplevel(root)
+    dashboard.title("Dashboard")
+    dashboard.geometry("400x450")
+
+    tk.Label(dashboard, text="Dashboard", font=("Arial", 16)).pack(pady=10)
+
+    tk.Label(dashboard, text="Enter Amount").pack()
+    global dash_amount
+    dash_amount = tk.Entry(dashboard)
+    dash_amount.pack()
+
+    tk.Label(dashboard, text="Transfer To (Acc No)").pack()
+    global dash_to_acc
+    dash_to_acc = tk.Entry(dashboard)
+    dash_to_acc.pack()
+
+    tk.Button(dashboard, text="Deposit", width=20, command=deposit).pack(pady=5)
+    tk.Button(dashboard, text="Withdraw", width=20, command=withdraw).pack(pady=5)
+    tk.Button(dashboard, text="Transfer", width=20, command=transfer).pack(pady=5)
+    tk.Button(dashboard, text="Check Balance", width=20, command=check_balance).pack(pady=5)
+    tk.Button(dashboard, text="Transaction History", width=20, command=history).pack(pady=5)
+
+def deposit():
+    try:
+        amount = float(dash_amount.get())
+    except:
+        messagebox.showerror("Error", "Enter valid amount")
+        return
+
+    cursor.execute("UPDATE users SET balance = balance + %s WHERE account_no=%s",
+                   (amount, current_user))
+
+    cursor.execute("INSERT INTO transactions(account_no, type, amount, date) VALUES(%s,%s,%s,%s)",
+                   (current_user, "Deposit", amount, datetime.datetime.now()))
+    conn.commit()
+
+    messagebox.showinfo("Success", "Amount Deposited")
+
+def withdraw():
+    try:
+        amount = float(dash_amount.get())
+    except:
+        messagebox.showerror("Error", "Enter valid amount")
+        return
+
+    cursor.execute("SELECT balance FROM users WHERE account_no=%s", (current_user,))
+    balance = cursor.fetchone()[0]
+
+    if amount > balance:
+        messagebox.showerror("Error", "Insufficient Balance")
+    else:
+        cursor.execute("UPDATE users SET balance = balance - %s WHERE account_no=%s",
+                       (amount, current_user))
+
+        cursor.execute("INSERT INTO transactions(account_no, type, amount, date) VALUES(%s,%s,%s,%s)",
+                       (current_user, "Withdraw", amount, datetime.datetime.now()))
+        conn.commit()
+
+        messagebox.showinfo("Success", "Amount Withdrawn")
+
+def transfer():
+    try:
+        to_acc = int(dash_to_acc.get())
+        amount = float(dash_amount.get())
+    except:
+        messagebox.showerror("Error", "Enter valid details")
+        return
+
+    cursor.execute("SELECT balance FROM users WHERE account_no=%s", (current_user,))
+    balance = cursor.fetchone()[0]
+
+    if amount > balance:
+        messagebox.showerror("Error", "Insufficient Balance")
+        return
+
+    cursor.execute("SELECT * FROM users WHERE account_no=%s", (to_acc,))
+    if not cursor.fetchone():
+        messagebox.showerror("Error", "Receiver not found")
+        return
+
+    cursor.execute("UPDATE users SET balance = balance - %s WHERE account_no=%s",
+                   (amount, current_user))
+    cursor.execute("UPDATE users SET balance = balance + %s WHERE account_no=%s",
+                   (amount, to_acc))
+
+    cursor.execute("INSERT INTO transactions(account_no, type, amount, date) VALUES(%s,%s,%s,%s)",
+                   (current_user, "Transfer", amount, datetime.datetime.now()))
+    conn.commit()
+
+    messagebox.showinfo("Success", "Transfer Successful")
+
+def check_balance():
+    cursor.execute("SELECT balance FROM users WHERE account_no=%s", (current_user,))
+    balance = cursor.fetchone()[0]
+    messagebox.showinfo("Balance", f"Current Balance: ₹{balance}")
+
+def history():
+    cursor.execute("SELECT type, amount, date FROM transactions WHERE account_no=%s", (current_user,))
+    records = cursor.fetchall()
+
+    history_window = tk.Toplevel(root)
+    history_window.title("Transaction History")
+
+    for r in records:
+        tk.Label(history_window, text=f"{r[0]} | ₹{r[1]} | {r[2]}").pack()
+
+
+
+root = tk.Tk()
+root.title("Banking System (MySQL)")
+root.geometry("400x400")
+
+tk.Label(root, text="Register", font=("Arial", 14)).pack(pady=5)
+
+entry_name = tk.Entry(root)
+entry_name.pack()
+
+entry_pass = tk.Entry(root, show="*")
+entry_pass.pack()
+
+tk.Button(root, text="Register", command=register).pack(pady=5)
+
+tk.Label(root, text="Login", font=("Arial", 14)).pack(pady=10)
+
+entry_login_acc = tk.Entry(root)
+entry_login_acc.pack()
+
+entry_login_pass = tk.Entry(root, show="*")
+entry_login_pass.pack()
+
+tk.Button(root, text="Login", command=login).pack(pady=5)
+
+root.mainloop()
